@@ -13,6 +13,7 @@
 - **Block Websites:** Prevent access to distracting websites by modifying the system's hosts file.
 - **Block Applications:** Automatically terminate specified applications during study periods.
 - **Always-on blocking:** Website and application blocking stays active 24 hours a day, every day.
+- **Adult-content subscription:** Download, validate, cache, and enforce a maintained adult-domain list through the Windows hosts file.
 - **Authentication:** Secure access to settings and unblocking features with password protection.
 - **System Tray Integration:** Minimize the application to the system tray for unobtrusive operation.
 - **Challenge Verification:** Ensure intentional unblocking actions through challenge prompts.
@@ -64,12 +65,18 @@
    - In the **Applications** section, select from the app list after refresh it or enter the name of the application executable (e.g., `chrome.exe`).
    - Click **Block Application** to add it to the blocked list.
 
-5. **Unblocking Items:**
+5. **Adult-content subscription:**
+   - Open the **Subscriptions** tab.
+   - Select **Enable / Refresh** to download and validate the configured domain list.
+   - The last valid list is cached locally and remains enforced without an internet connection.
+   - Disabling the subscription requires authentication and the existing unblock challenge.
+
+6. **Unblocking Items:**
    - To unblock a website or application, select it from the blocked list and click the **Unblock** button.
    - You'll be prompted to authenticate and complete a challenge before the item is unblocked.
    - This secures the challenge of modifying students' poor behaviors by helping them forget about distracting websites.
 
-6. **System Tray Operations:**
+7. **System Tray Operations:**
    - Minimize the application to the system tray.
    - Right-click the tray icon to access options like **Open** or **Exit**.
    - The app refuses to close while always-on blocking is active, so blocked websites and applications remain enforced continuously.
