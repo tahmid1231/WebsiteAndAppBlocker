@@ -14,7 +14,8 @@
 - **Block Applications:** Automatically terminate specified applications during study periods.
 - **Always-on blocking:** Website and application blocking stays active 24 hours a day, every day.
 - **Permanent adult-content protection:** Automatically download, validate, cache, and enforce a maintained adult-domain list through the Windows hosts file with no in-app opt-out.
-- **Permanent SafeSearch:** Lock Google to Filter, Bing to Strict, and DuckDuckGo to Safe mode across Chrome, Edge, Firefox, and private browsing. YouTube is not restricted.
+- **Permanent SafeSearch:** Lock Google to Filter, Bing to Strict, and DuckDuckGo to Safe mode across Chrome, Edge, Firefox, and private browsing.
+- **YouTube Shorts blocking:** Block YouTube Shorts routes in Chrome, Edge, Firefox, and private browsing while keeping normal YouTube videos available.
 - **Authentication:** Secure access to settings and unblocking features with password protection.
 - **System Tray Integration:** Minimize the application to the system tray for unobtrusive operation.
 - **Challenge Verification:** Ensure intentional unblocking actions through challenge prompts.
@@ -77,7 +78,8 @@
    - Enforcement uses both Windows hosts mappings and mandatory browser policies.
    - Chrome, Edge, Firefox, and their private/incognito windows inherit the restriction.
    - Browser-controlled DNS-over-HTTPS is disabled to protect the system-level mappings.
-   - YouTube Restricted Mode is not enabled.
+   - YouTube Restricted Mode is not enabled; normal videos remain available.
+   - YouTube Shorts routes are permanently blocked by mandatory browser URL policies.
 
 7. **Unblocking Items:**
    - To unblock a website or application, select it from the blocked list and click the **Unblock** button.
