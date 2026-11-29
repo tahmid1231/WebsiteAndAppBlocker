@@ -140,17 +140,13 @@
                         </Border>
                         <StackPanel Orientation="Horizontal">
                             <Button x:Name="EnableAdultBlocklistButton"
-                                    Content="Enable / Refresh"
+                                    Content="Refresh Now"
                                     Click="EnableAdultBlocklistButton_Click"
                                     Style="{StaticResource ModernButtonStyle}"
                                     Width="160"/>
-                            <Button Content="Disable"
-                                    Click="DisableAdultBlocklistButton_Click"
-                                    Style="{StaticResource ModernButtonStyle}"
-                                    Width="120"/>
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Margin="0,10,0,0"
-                                   Text="Disabling this subscription requires authentication and the existing unblock challenge. Manually blocked websites are unaffected."/>
+                                   Text="This protection is permanently enabled and has no disable control. It is applied automatically when the app starts; Refresh Now only checks for an updated list. Manually blocked websites are managed separately."/>
                     </StackPanel>
                 </Grid>
             </TabItem>
