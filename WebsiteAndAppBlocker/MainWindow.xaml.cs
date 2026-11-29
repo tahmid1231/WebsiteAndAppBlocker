@@ -25,10 +25,7 @@ namespace WebsiteAndAppBlocker
         private string blockedWebsitesFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_websites.txt");
         private string blockedAppsFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_apps.txt");
 
-        // Blocking period from 4 AM to midnight (00:00 of the next day)
-        private TimeSpan blockingStartTime = new TimeSpan(4, 0, 0);   // 4 AM
-        private TimeSpan blockingEndTime = new TimeSpan(0, 0, 0);     // Midnight (next day)
-
+        // Blocking is intentionally always active. There is no schedule or inactive period.
 
         // DispatcherTimer for UI updates
         private DispatcherTimer uiUpdateTimer;
@@ -54,7 +51,7 @@ namespace WebsiteAndAppBlocker
             // Handle the StateChanged event
             this.StateChanged += MainWindow_StateChanged;
 
-            // Hide window during blocking period
+            // Start hidden because blocking is always active
             if (IsWithinBlockingPeriod())
             {
                 this.Hide();
@@ -548,18 +545,8 @@ namespace WebsiteAndAppBlocker
         // Helper methods
         private bool IsWithinBlockingPeriod()
         {
-            TimeSpan now = DateTime.Now.TimeOfDay;
-
-            if (blockingStartTime <= blockingEndTime)
-            {
-                // For periods within the same day
-                return now >= blockingStartTime && now <= blockingEndTime;
-            }
-            else
-            {
-                // For periods that span midnight
-                return now >= blockingStartTime || now <= blockingEndTime;
-            }
+            // Blocking remains active 24 hours a day, every day.
+            return true;
         }
 
 
@@ -602,7 +589,7 @@ namespace WebsiteAndAppBlocker
         {
             if (IsWithinBlockingPeriod())
             {
-                MessageBox.Show("The application cannot be closed during study hours.");
+                MessageBox.Show("The application cannot be closed while always-on blocking is enabled.");
                 return;
             }
 
@@ -684,7 +671,7 @@ namespace WebsiteAndAppBlocker
             });
         }
 
-        // UI Update Timer to check blocking period
+        // UI update timer for always-on blocking
         private void StartUIUpdateTimer()
         {
             uiUpdateTimer = new DispatcherTimer();
@@ -742,7 +729,7 @@ namespace WebsiteAndAppBlocker
         // Flag to allow closing
         private bool canClose = false;
 
-        // Handle the Close event to prevent closing during blocking period
+        // Prevent closing while always-on blocking is active
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
             if (canClose)
@@ -754,7 +741,7 @@ namespace WebsiteAndAppBlocker
             if (IsWithinBlockingPeriod())
             {
                 e.Cancel = true; // Prevent closing
-                MessageBox.Show("The application cannot be closed during study hours.");
+                MessageBox.Show("The application cannot be closed while always-on blocking is enabled.");
             }
             else
             {
