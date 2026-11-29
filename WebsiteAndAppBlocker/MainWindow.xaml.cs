@@ -26,7 +26,6 @@ namespace WebsiteAndAppBlocker
         private List<string> blockedApps = new List<string>();
         private List<string> blockedWebsites = new List<string>();
         private List<string> adultSubscriptionDomains = new List<string>();
-        private const bool adultSubscriptionEnabled = true;
         private Dictionary<DateTime, int> unblockAttempts = new Dictionary<DateTime, int>();
         private int maxAttemptsPerHour = 2; // Maximum attempts allowed per hour
 
@@ -159,12 +158,9 @@ namespace WebsiteAndAppBlocker
 
             // Subscription entries are already explicit hostnames. Keep them exact so
             // subdomains are not changed into unrelated names.
-            if (adultSubscriptionEnabled)
+            foreach (var domain in adultSubscriptionDomains)
             {
-                foreach (var domain in adultSubscriptionDomains)
-                {
-                    hostsToBlock.Add(domain);
-                }
+                hostsToBlock.Add(domain);
             }
 
             foreach (var domain in hostsToBlock.OrderBy(domain => domain))
