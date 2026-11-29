@@ -12,7 +12,7 @@
 
 - **Block Websites:** Prevent access to distracting websites by modifying the system's hosts file.
 - **Block Applications:** Automatically terminate specified applications during study periods.
-- **Scheduling:** Define blocking periods (e.g., 4 AM to 10 PM) to enforce focus times.
+- **Always-on blocking:** Website and application blocking stays active 24 hours a day, every day.
 - **Authentication:** Secure access to settings and unblocking features with password protection.
 - **System Tray Integration:** Minimize the application to the system tray for unobtrusive operation.
 - **Challenge Verification:** Ensure intentional unblocking actions through challenge prompts.
@@ -72,7 +72,7 @@
 6. **System Tray Operations:**
    - Minimize the application to the system tray.
    - Right-click the tray icon to access options like **Open** or **Exit**.
-   - The app will refuse to close duing study time, anti-cheating will prevent student to close app duing study time (4AM - 10PM).
+   - The app refuses to close while always-on blocking is active, so blocked websites and applications remain enforced continuously.
 
 ## Contributing
 
