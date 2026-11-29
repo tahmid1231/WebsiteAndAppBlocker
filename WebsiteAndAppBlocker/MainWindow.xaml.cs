@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Security.Principal;
 using System.Timers;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Hardcodet.Wpf.TaskbarNotification;
@@ -17,13 +20,20 @@ namespace WebsiteAndAppBlocker
     {
         // Variables and collections
         private Timer processMonitorTimer;
+        private static readonly Uri AdultBlocklistUri = new Uri("https://raw.githubusercontent.com/emiliodallatorre/adult-hosts-list/main/list.txt");
+        private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+
         private List<string> blockedApps = new List<string>();
         private List<string> blockedWebsites = new List<string>();
+        private List<string> adultSubscriptionDomains = new List<string>();
+        private bool adultSubscriptionEnabled;
         private Dictionary<DateTime, int> unblockAttempts = new Dictionary<DateTime, int>();
         private int maxAttemptsPerHour = 2; // Maximum attempts allowed per hour
 
         private string blockedWebsitesFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_websites.txt");
         private string blockedAppsFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_apps.txt");
+        private string adultSubscriptionFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "adult_blocklist.txt");
+        private string adultSubscriptionEnabledFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "adult_blocklist_enabled.txt");
 
         // Blocking is intentionally always active. There is no schedule or inactive period.
 
@@ -34,9 +44,14 @@ namespace WebsiteAndAppBlocker
         {
             InitializeComponent();
 
+            // Load cached subscription domains before rebuilding the hosts file.
+            LoadAdultSubscriptionState();
+
             // Load blocked websites and apps
             LoadBlockedWebsitesFromFile();
             LoadBlockedAppsFromFile();
+            UpdateHostsFile();
+            UpdateAdultSubscriptionStatus();
 
             // Refresh UI lists
             RefreshBlockedWebsitesList();
@@ -48,8 +63,9 @@ namespace WebsiteAndAppBlocker
             // Start UI update timer
             StartUIUpdateTimer();
 
-            // Handle the StateChanged event
+            // Handle window events and refresh an enabled subscription when its cache is stale.
             this.StateChanged += MainWindow_StateChanged;
+            this.Loaded += MainWindow_Loaded;
 
             // Start hidden because blocking is always active
             if (IsWithinBlockingPeriod())
@@ -125,11 +141,36 @@ namespace WebsiteAndAppBlocker
                 }
             }
 
-            // Add blocked websites
+            var hostsToBlock = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Manual entries keep the app's existing convenience behavior of blocking
+            // both the entered hostname and its common www variant.
             foreach (var website in blockedWebsites)
             {
-                newLines.Add($"127.0.0.1 {website} # Blocked by WebsiteAndAppBlocker");
-                newLines.Add($"127.0.0.1 www.{website} # Blocked by WebsiteAndAppBlocker");
+                string domain = website.Trim().TrimEnd('.').ToLowerInvariant();
+                if (string.IsNullOrWhiteSpace(domain))
+                    continue;
+
+                hostsToBlock.Add(domain);
+                if (domain.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                    hostsToBlock.Add(domain.Substring(4));
+                else
+                    hostsToBlock.Add("www." + domain);
+            }
+
+            // Subscription entries are already explicit hostnames. Keep them exact so
+            // subdomains are not changed into unrelated names.
+            if (adultSubscriptionEnabled)
+            {
+                foreach (var domain in adultSubscriptionDomains)
+                {
+                    hostsToBlock.Add(domain);
+                }
+            }
+
+            foreach (var domain in hostsToBlock.OrderBy(domain => domain))
+            {
+                newLines.Add($"0.0.0.0 {domain} # Blocked by WebsiteAndAppBlocker");
             }
 
             File.WriteAllLines(hostsPath, newLines);
@@ -612,6 +653,180 @@ namespace WebsiteAndAppBlocker
             HideTrayIcon();
         }
 
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (!adultSubscriptionEnabled)
+                return;
+
+            bool cacheIsMissing = !File.Exists(adultSubscriptionFilePath);
+            bool cacheIsStale = !cacheIsMissing &&
+                DateTime.UtcNow - File.GetLastWriteTimeUtc(adultSubscriptionFilePath) > TimeSpan.FromDays(1);
+
+            if (cacheIsMissing || cacheIsStale)
+            {
+                await RefreshAdultBlocklistAsync(false);
+            }
+        }
+
+        private async void EnableAdultBlocklistButton_Click(object sender, RoutedEventArgs e)
+        {
+            EnableAdultBlocklistButton.IsEnabled = false;
+            try
+            {
+                bool refreshed = await RefreshAdultBlocklistAsync(true);
+
+                if (!refreshed && adultSubscriptionDomains.Count > 0)
+                {
+                    adultSubscriptionEnabled = true;
+                    EnsureDataDirectory();
+                    File.WriteAllText(adultSubscriptionEnabledFilePath, AdultBlocklistUri.AbsoluteUri);
+                    UpdateHostsFile();
+                    UpdateAdultSubscriptionStatus("Using the last cached copy because the online refresh failed.");
+                }
+            }
+            finally
+            {
+                EnableAdultBlocklistButton.IsEnabled = true;
+            }
+        }
+
+        private void DisableAdultBlocklistButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!PromptForAuthentication())
+                return;
+
+            if (!CanAttemptUnblock())
+                return;
+
+            ChallengeWindow challengeWindow = new ChallengeWindow();
+            challengeWindow.Owner = this;
+            challengeWindow.ShowDialog();
+
+            if (!challengeWindow.IsChallengeCompleted)
+                return;
+
+            adultSubscriptionEnabled = false;
+            if (File.Exists(adultSubscriptionEnabledFilePath))
+                File.Delete(adultSubscriptionEnabledFilePath);
+
+            UpdateHostsFile();
+            UpdateAdultSubscriptionStatus();
+            MessageBox.Show("The adult-content subscription has been disabled. Its cached list was retained for future use.");
+        }
+
+        private async Task<bool> RefreshAdultBlocklistAsync(bool showResultMessage)
+        {
+            UpdateAdultSubscriptionStatus("Downloading and validating the subscription...");
+
+            try
+            {
+                string content = await httpClient.GetStringAsync(AdultBlocklistUri);
+                List<string> parsedDomains = ParseDomainList(content);
+
+                // Refuse unexpectedly small responses so a transient error page or a
+                // corrupted remote file cannot replace a known-good cache.
+                if (parsedDomains.Count < 1000)
+                    throw new InvalidDataException("The downloaded list did not contain enough valid domains.");
+
+                EnsureDataDirectory();
+                File.WriteAllLines(adultSubscriptionFilePath, parsedDomains);
+                File.WriteAllText(adultSubscriptionEnabledFilePath, AdultBlocklistUri.AbsoluteUri);
+
+                adultSubscriptionDomains = parsedDomains;
+                adultSubscriptionEnabled = true;
+                UpdateHostsFile();
+                UpdateAdultSubscriptionStatus();
+
+                if (showResultMessage)
+                    MessageBox.Show($"Adult-content blocking is enabled with {adultSubscriptionDomains.Count:N0} validated domains.");
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                UpdateAdultSubscriptionStatus("Refresh failed; the existing cached list remains active.");
+
+                if (showResultMessage)
+                    MessageBox.Show($"Could not refresh the adult-content subscription: {ex.Message}");
+
+                return false;
+            }
+        }
+
+        private List<string> ParseDomainList(string content)
+        {
+            var domains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            using (var reader = new StringReader(content))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#"))
+                        continue;
+
+                    int commentIndex = line.IndexOf('#');
+                    if (commentIndex >= 0)
+                        line = line.Substring(0, commentIndex).Trim();
+
+                    string[] fields = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    if (fields.Length == 0)
+                        continue;
+
+                    string candidate = fields[0];
+                    if (fields.Length > 1 && IPAddress.TryParse(fields[0], out _))
+                        candidate = fields[1];
+
+                    candidate = candidate.Trim().TrimEnd('.').ToLowerInvariant();
+
+                    if (IPAddress.TryParse(candidate, out _))
+                        continue;
+
+                    if (Uri.CheckHostName(candidate) != UriHostNameType.Dns)
+                        continue;
+
+                    domains.Add(candidate);
+                }
+            }
+
+            return domains.OrderBy(domain => domain).ToList();
+        }
+
+        private void LoadAdultSubscriptionState()
+        {
+            adultSubscriptionEnabled = File.Exists(adultSubscriptionEnabledFilePath);
+
+            if (!File.Exists(adultSubscriptionFilePath))
+                return;
+
+            string cachedContent = File.ReadAllText(adultSubscriptionFilePath);
+            adultSubscriptionDomains = ParseDomainList(cachedContent);
+        }
+
+        private void EnsureDataDirectory()
+        {
+            string directoryPath = Path.GetDirectoryName(adultSubscriptionFilePath);
+            if (!Directory.Exists(directoryPath))
+                Directory.CreateDirectory(directoryPath);
+        }
+
+        private void UpdateAdultSubscriptionStatus(string detail = null)
+        {
+            if (AdultSubscriptionStatusTextBlock == null)
+                return;
+
+            string state = adultSubscriptionEnabled ? "Enabled" : "Disabled";
+            string cache = File.Exists(adultSubscriptionFilePath)
+                ? $"{adultSubscriptionDomains.Count:N0} cached domains; updated {File.GetLastWriteTime(adultSubscriptionFilePath):g}"
+                : "no cached list";
+
+            AdultSubscriptionStatusTextBlock.Text =
+                $"Status: {state} ({cache})" +
+                (string.IsNullOrWhiteSpace(detail) ? string.Empty : Environment.NewLine + detail);
+        }
+
+
         private void SaveBlockedWebsitesToFile()
         {
             string directoryPath = Path.GetDirectoryName(blockedWebsitesFilePath);
@@ -628,7 +843,6 @@ namespace WebsiteAndAppBlocker
             if (File.Exists(blockedWebsitesFilePath))
             {
                 blockedWebsites = File.ReadAllLines(blockedWebsitesFilePath).ToList();
-                UpdateHostsFile();
                 RefreshBlockedWebsitesList();
             }
         }
