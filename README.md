@@ -14,6 +14,7 @@
 - **Block Applications:** Automatically terminate specified applications during study periods.
 - **Always-on blocking:** Website and application blocking stays active 24 hours a day, every day.
 - **Permanent adult-content protection:** Automatically download, validate, cache, and enforce a maintained adult-domain list through the Windows hosts file with no in-app opt-out.
+- **Permanent SafeSearch:** Lock Google to Filter, Bing to Strict, and DuckDuckGo to Safe mode across Chrome, Edge, Firefox, and private browsing. YouTube is not restricted.
 - **Authentication:** Secure access to settings and unblocking features with password protection.
 - **System Tray Integration:** Minimize the application to the system tray for unobtrusive operation.
 - **Challenge Verification:** Ensure intentional unblocking actions through challenge prompts.
@@ -71,12 +72,19 @@
    - The last valid list is cached locally and remains enforced without an internet connection.
    - There is no in-app control for disabling this protection.
 
-6. **Unblocking Items:**
+6. **Permanent SafeSearch:**
+   - Google Search is locked to Filter mode, Bing to Strict, and DuckDuckGo to Safe mode.
+   - Enforcement uses both Windows hosts mappings and mandatory browser policies.
+   - Chrome, Edge, Firefox, and their private/incognito windows inherit the restriction.
+   - Browser-controlled DNS-over-HTTPS is disabled to protect the system-level mappings.
+   - YouTube Restricted Mode is not enabled.
+
+7. **Unblocking Items:**
    - To unblock a website or application, select it from the blocked list and click the **Unblock** button.
    - You'll be prompted to authenticate and complete a challenge before the item is unblocked.
    - This secures the challenge of modifying students' poor behaviors by helping them forget about distracting websites.
 
-7. **System Tray Operations:**
+8. **System Tray Operations:**
    - Minimize the application to the system tray.
    - Right-click the tray icon to access options like **Open** or **Exit**.
    - The app refuses to close while always-on blocking is active, so blocked websites and applications remain enforced continuously.
