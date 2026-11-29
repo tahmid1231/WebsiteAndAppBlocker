@@ -692,6 +692,35 @@ namespace WebsiteAndAppBlocker
                 SetMachinePolicy(@"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Enabled", 0, RegistryValueKind.DWord);
                 SetMachinePolicy(@"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Locked", 1, RegistryValueKind.DWord);
 
+                // YouTube remains available, but Shorts routes are blocked. These
+                // mandatory policies also apply in private and incognito windows.
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Google\Chrome\URLBlocklist",
+                    "youtube.com/shorts");
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Google\Chrome\URLBlocklist",
+                    "youtube.com/feed/shorts");
+
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Microsoft\Edge\URLBlocklist",
+                    "youtube.com/shorts");
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Microsoft\Edge\URLBlocklist",
+                    "youtube.com/feed/shorts");
+
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter\Block",
+                    "*://*.youtube.com/shorts/*");
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter\Block",
+                    "*://youtube.com/shorts/*");
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter\Block",
+                    "*://*.youtube.com/feed/shorts*");
+                EnsureMachinePolicyListValue(
+                    @"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter\Block",
+                    "*://youtube.com/feed/shorts*");
+
                 safeSearchPoliciesApplied = true;
                 safeSearchPolicyError = null;
             }
@@ -712,6 +741,35 @@ namespace WebsiteAndAppBlocker
                 key.SetValue(name, value, valueKind);
             }
         }
+
+        private void EnsureMachinePolicyListValue(string path, string value)
+        {
+            using (RegistryKey key = Registry.LocalMachine.CreateSubKey(path))
+            {
+                if (key == null)
+                    throw new InvalidOperationException("Windows could not open the browser URL policy registry key.");
+
+                foreach (string valueName in key.GetValueNames())
+                {
+                    string existingValue = key.GetValue(valueName) as string;
+                    if (string.Equals(existingValue, value, StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
+
+                for (int index = 1; index <= 1000; index++)
+                {
+                    string valueName = index.ToString();
+                    if (key.GetValue(valueName) == null)
+                    {
+                        key.SetValue(valueName, value, RegistryValueKind.String);
+                        return;
+                    }
+                }
+
+                throw new InvalidOperationException("The browser URL policy list is full.");
+            }
+        }
+
 
         private async Task RefreshSafeSearchMappingsAsync()
         {
@@ -835,7 +893,7 @@ namespace WebsiteAndAppBlocker
                   (string.IsNullOrWhiteSpace(safeSearchPolicyError) ? string.Empty : ": " + safeSearchPolicyError);
 
             SafeSearchStatusTextBlock.Text =
-                $"Permanent strict filtering enabled ({safeSearchMappings.Count:N0} search host mappings; {policyState})." +
+                $"Permanent strict filtering and YouTube Shorts blocking enabled ({safeSearchMappings.Count:N0} search host mappings; {policyState})." +
                 (string.IsNullOrWhiteSpace(detail) ? string.Empty : Environment.NewLine + detail);
         }
 
