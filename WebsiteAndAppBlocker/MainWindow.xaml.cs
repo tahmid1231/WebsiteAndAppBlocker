@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Security.Principal;
 using System.Timers;
 using System.Threading.Tasks;
@@ -12,6 +13,7 @@ using System.Windows;
 using System.Windows.Threading;
 using Hardcodet.Wpf.TaskbarNotification;
 using System.Windows.Input;
+using Microsoft.Win32;
 
 
 namespace WebsiteAndAppBlocker
@@ -23,15 +25,29 @@ namespace WebsiteAndAppBlocker
         private static readonly Uri AdultBlocklistUri = new Uri("https://raw.githubusercontent.com/emiliodallatorre/adult-hosts-list/main/list.txt");
         private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
 
+        private static readonly string[] GoogleSafeSearchDomains =
+        {
+            "www.google.com", "www.google.ca", "www.google.co.uk", "www.google.com.au",
+            "www.google.co.nz", "www.google.co.in", "www.google.co.jp", "www.google.de",
+            "www.google.fr", "www.google.es", "www.google.it", "www.google.nl",
+            "www.google.be", "www.google.ch", "www.google.at", "www.google.se",
+            "www.google.no", "www.google.dk", "www.google.fi", "www.google.pl",
+            "www.google.pt", "www.google.ie", "www.google.com.br", "www.google.com.mx"
+        };
+
         private List<string> blockedApps = new List<string>();
         private List<string> blockedWebsites = new List<string>();
         private List<string> adultSubscriptionDomains = new List<string>();
+        private Dictionary<string, string> safeSearchMappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private bool safeSearchPoliciesApplied;
+        private string safeSearchPolicyError;
         private Dictionary<DateTime, int> unblockAttempts = new Dictionary<DateTime, int>();
         private int maxAttemptsPerHour = 2; // Maximum attempts allowed per hour
 
         private string blockedWebsitesFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_websites.txt");
         private string blockedAppsFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_apps.txt");
         private string adultSubscriptionFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "adult_blocklist.txt");
+        private string safeSearchMappingsFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "safe_search_mappings.txt");
 
         // Blocking is intentionally always active. There is no schedule or inactive period.
 
@@ -42,14 +58,17 @@ namespace WebsiteAndAppBlocker
         {
             InitializeComponent();
 
-            // Load cached subscription domains before rebuilding the hosts file.
+            // Load cached subscription and SafeSearch mappings before rebuilding the hosts file.
             LoadAdultSubscriptionState();
+            LoadSafeSearchMappings();
 
             // Load blocked websites and apps
             LoadBlockedWebsitesFromFile();
             LoadBlockedAppsFromFile();
+            EnforceBrowserSafeSearchPolicies();
             UpdateHostsFile();
             UpdateAdultSubscriptionStatus();
+            UpdateSafeSearchStatus();
 
             // Refresh UI lists
             RefreshBlockedWebsitesList();
@@ -133,7 +152,8 @@ namespace WebsiteAndAppBlocker
             // Remove any previous entries added by the application
             foreach (var line in originalLines)
             {
-                if (!line.Contains("# Blocked by WebsiteAndAppBlocker"))
+                if (!line.Contains("# Blocked by WebsiteAndAppBlocker") &&
+                    !line.Contains("# SafeSearch enforced by WebsiteAndAppBlocker"))
                 {
                     newLines.Add(line);
                 }
@@ -166,6 +186,11 @@ namespace WebsiteAndAppBlocker
             foreach (var domain in hostsToBlock.OrderBy(domain => domain))
             {
                 newLines.Add($"0.0.0.0 {domain} # Blocked by WebsiteAndAppBlocker");
+            }
+
+            foreach (var mapping in safeSearchMappings.OrderBy(mapping => mapping.Key))
+            {
+                newLines.Add($"{mapping.Value} {mapping.Key} # SafeSearch enforced by WebsiteAndAppBlocker");
             }
 
             File.WriteAllLines(hostsPath, newLines);
@@ -648,6 +673,173 @@ namespace WebsiteAndAppBlocker
             HideTrayIcon();
         }
 
+        private void EnforceBrowserSafeSearchPolicies()
+        {
+            try
+            {
+                // Chrome: lock Google SafeSearch to Filter and prevent browser-level
+                // encrypted DNS from bypassing system enforcement.
+                SetMachinePolicy(@"SOFTWARE\Policies\Google\Chrome", "ForceGoogleSafeSearch", 1, RegistryValueKind.DWord);
+                SetMachinePolicy(@"SOFTWARE\Policies\Google\Chrome", "DnsOverHttpsMode", "off", RegistryValueKind.String);
+
+                // Edge: lock Google SafeSearch and Bing SafeSearch to Strict.
+                SetMachinePolicy(@"SOFTWARE\Policies\Microsoft\Edge", "ForceGoogleSafeSearch", 1, RegistryValueKind.DWord);
+                SetMachinePolicy(@"SOFTWARE\Policies\Microsoft\Edge", "ForceBingSafeSearch", 2, RegistryValueKind.DWord);
+                SetMachinePolicy(@"SOFTWARE\Policies\Microsoft\Edge", "DnsOverHttpsMode", "off", RegistryValueKind.String);
+
+                // Firefox has no equivalent cross-engine SafeSearch policy. Locking
+                // DNS-over-HTTPS keeps private windows on the system hosts mappings.
+                SetMachinePolicy(@"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Enabled", 0, RegistryValueKind.DWord);
+                SetMachinePolicy(@"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Locked", 1, RegistryValueKind.DWord);
+
+                safeSearchPoliciesApplied = true;
+                safeSearchPolicyError = null;
+            }
+            catch (Exception ex)
+            {
+                safeSearchPoliciesApplied = false;
+                safeSearchPolicyError = ex.Message;
+            }
+        }
+
+        private void SetMachinePolicy(string path, string name, object value, RegistryValueKind valueKind)
+        {
+            using (RegistryKey key = Registry.LocalMachine.CreateSubKey(path))
+            {
+                if (key == null)
+                    throw new InvalidOperationException("Windows could not open the browser policy registry key.");
+
+                key.SetValue(name, value, valueKind);
+            }
+        }
+
+        private async Task RefreshSafeSearchMappingsAsync()
+        {
+            UpdateSafeSearchStatus("Refreshing SafeSearch service mappings...");
+
+            try
+            {
+                Dictionary<string, string> refreshedMappings =
+                    await Task.Run(() => BuildSafeSearchMappings());
+
+                if (refreshedMappings.Count == 0)
+                    throw new InvalidDataException("No SafeSearch service addresses could be resolved.");
+
+                safeSearchMappings = refreshedMappings;
+                SaveSafeSearchMappings();
+                EnforceBrowserSafeSearchPolicies();
+                UpdateHostsFile();
+                UpdateSafeSearchStatus();
+            }
+            catch (Exception ex)
+            {
+                // Keep the last known-good addresses. Browser policies remain enforced.
+                EnforceBrowserSafeSearchPolicies();
+                UpdateSafeSearchStatus("Address refresh failed; cached mappings remain active. " + ex.Message);
+            }
+        }
+
+        private Dictionary<string, string> BuildSafeSearchMappings()
+        {
+            var mappings = new Dictionary<string, string>(safeSearchMappings, StringComparer.OrdinalIgnoreCase);
+            int resolvedServices = 0;
+
+            string googleAddress = ResolveSafeSearchAddress("forcesafesearch.google.com");
+            if (!string.IsNullOrWhiteSpace(googleAddress))
+            {
+                foreach (string domain in GoogleSafeSearchDomains)
+                    mappings[domain] = googleAddress;
+
+                resolvedServices++;
+            }
+
+            string bingAddress = ResolveSafeSearchAddress("strict.bing.com");
+            if (!string.IsNullOrWhiteSpace(bingAddress))
+            {
+                mappings["www.bing.com"] = bingAddress;
+                mappings["edgeservices.bing.com"] = bingAddress;
+                resolvedServices++;
+            }
+
+            string duckDuckGoAddress = ResolveSafeSearchAddress("safe.duckduckgo.com");
+            if (!string.IsNullOrWhiteSpace(duckDuckGoAddress))
+            {
+                mappings["duckduckgo.com"] = duckDuckGoAddress;
+                mappings["www.duckduckgo.com"] = duckDuckGoAddress;
+                resolvedServices++;
+            }
+
+            if (resolvedServices == 0 && mappings.Count == 0)
+                throw new InvalidDataException("SafeSearch services are currently unreachable and no cache exists.");
+
+            return mappings;
+        }
+
+        private string ResolveSafeSearchAddress(string hostname)
+        {
+            try
+            {
+                IPAddress address = Dns.GetHostAddresses(hostname)
+                    .FirstOrDefault(candidate => candidate.AddressFamily == AddressFamily.InterNetwork);
+
+                return address?.ToString();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void SaveSafeSearchMappings()
+        {
+            EnsureDataDirectory();
+            File.WriteAllLines(
+                safeSearchMappingsFilePath,
+                safeSearchMappings.OrderBy(mapping => mapping.Key)
+                    .Select(mapping => mapping.Key + "|" + mapping.Value));
+        }
+
+        private void LoadSafeSearchMappings()
+        {
+            if (!File.Exists(safeSearchMappingsFilePath))
+                return;
+
+            var mappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in File.ReadAllLines(safeSearchMappingsFilePath))
+            {
+                string[] fields = line.Split(new[] { '|' }, 2);
+                if (fields.Length != 2)
+                    continue;
+
+                string domain = fields[0].Trim().ToLowerInvariant();
+                string address = fields[1].Trim();
+
+                if (Uri.CheckHostName(domain) == UriHostNameType.Dns &&
+                    IPAddress.TryParse(address, out _))
+                {
+                    mappings[domain] = address;
+                }
+            }
+
+            safeSearchMappings = mappings;
+        }
+
+        private void UpdateSafeSearchStatus(string detail = null)
+        {
+            if (SafeSearchStatusTextBlock == null)
+                return;
+
+            string policyState = safeSearchPoliciesApplied
+                ? "Chrome, Edge, and Firefox policies applied"
+                : "browser policy error" +
+                  (string.IsNullOrWhiteSpace(safeSearchPolicyError) ? string.Empty : ": " + safeSearchPolicyError);
+
+            SafeSearchStatusTextBlock.Text =
+                $"Permanent strict filtering enabled ({safeSearchMappings.Count:N0} search host mappings; {policyState})." +
+                (string.IsNullOrWhiteSpace(detail) ? string.Empty : Environment.NewLine + detail);
+        }
+
+
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             bool cacheIsMissing = !File.Exists(adultSubscriptionFilePath);
@@ -658,6 +850,8 @@ namespace WebsiteAndAppBlocker
             {
                 await RefreshAdultBlocklistAsync(false);
             }
+
+            await RefreshSafeSearchMappingsAsync();
         }
 
         private async void EnableAdultBlocklistButton_Click(object sender, RoutedEventArgs e)
