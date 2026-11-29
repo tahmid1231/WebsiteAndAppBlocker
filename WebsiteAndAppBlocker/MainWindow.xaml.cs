@@ -26,14 +26,13 @@ namespace WebsiteAndAppBlocker
         private List<string> blockedApps = new List<string>();
         private List<string> blockedWebsites = new List<string>();
         private List<string> adultSubscriptionDomains = new List<string>();
-        private bool adultSubscriptionEnabled;
+        private const bool adultSubscriptionEnabled = true;
         private Dictionary<DateTime, int> unblockAttempts = new Dictionary<DateTime, int>();
         private int maxAttemptsPerHour = 2; // Maximum attempts allowed per hour
 
         private string blockedWebsitesFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_websites.txt");
         private string blockedAppsFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "blocked_apps.txt");
         private string adultSubscriptionFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "adult_blocklist.txt");
-        private string adultSubscriptionEnabledFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteAndAppBlocker", "adult_blocklist_enabled.txt");
 
         // Blocking is intentionally always active. There is no schedule or inactive period.
 
@@ -655,9 +654,6 @@ namespace WebsiteAndAppBlocker
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            if (!adultSubscriptionEnabled)
-                return;
-
             bool cacheIsMissing = !File.Exists(adultSubscriptionFilePath);
             bool cacheIsStale = !cacheIsMissing &&
                 DateTime.UtcNow - File.GetLastWriteTimeUtc(adultSubscriptionFilePath) > TimeSpan.FromDays(1);
@@ -677,9 +673,6 @@ namespace WebsiteAndAppBlocker
 
                 if (!refreshed && adultSubscriptionDomains.Count > 0)
                 {
-                    adultSubscriptionEnabled = true;
-                    EnsureDataDirectory();
-                    File.WriteAllText(adultSubscriptionEnabledFilePath, AdultBlocklistUri.AbsoluteUri);
                     UpdateHostsFile();
                     UpdateAdultSubscriptionStatus("Using the last cached copy because the online refresh failed.");
                 }
@@ -688,30 +681,6 @@ namespace WebsiteAndAppBlocker
             {
                 EnableAdultBlocklistButton.IsEnabled = true;
             }
-        }
-
-        private void DisableAdultBlocklistButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (!PromptForAuthentication())
-                return;
-
-            if (!CanAttemptUnblock())
-                return;
-
-            ChallengeWindow challengeWindow = new ChallengeWindow();
-            challengeWindow.Owner = this;
-            challengeWindow.ShowDialog();
-
-            if (!challengeWindow.IsChallengeCompleted)
-                return;
-
-            adultSubscriptionEnabled = false;
-            if (File.Exists(adultSubscriptionEnabledFilePath))
-                File.Delete(adultSubscriptionEnabledFilePath);
-
-            UpdateHostsFile();
-            UpdateAdultSubscriptionStatus();
-            MessageBox.Show("The adult-content subscription has been disabled. Its cached list was retained for future use.");
         }
 
         private async Task<bool> RefreshAdultBlocklistAsync(bool showResultMessage)
@@ -730,10 +699,8 @@ namespace WebsiteAndAppBlocker
 
                 EnsureDataDirectory();
                 File.WriteAllLines(adultSubscriptionFilePath, parsedDomains);
-                File.WriteAllText(adultSubscriptionEnabledFilePath, AdultBlocklistUri.AbsoluteUri);
 
                 adultSubscriptionDomains = parsedDomains;
-                adultSubscriptionEnabled = true;
                 UpdateHostsFile();
                 UpdateAdultSubscriptionStatus();
 
@@ -795,8 +762,6 @@ namespace WebsiteAndAppBlocker
 
         private void LoadAdultSubscriptionState()
         {
-            adultSubscriptionEnabled = File.Exists(adultSubscriptionEnabledFilePath);
-
             if (!File.Exists(adultSubscriptionFilePath))
                 return;
 
@@ -816,7 +781,7 @@ namespace WebsiteAndAppBlocker
             if (AdultSubscriptionStatusTextBlock == null)
                 return;
 
-            string state = adultSubscriptionEnabled ? "Enabled" : "Disabled";
+            string state = "Permanent protection enabled";
             string cache = File.Exists(adultSubscriptionFilePath)
                 ? $"{adultSubscriptionDomains.Count:N0} cached domains; updated {File.GetLastWriteTime(adultSubscriptionFilePath):g}"
                 : "no cached list";
